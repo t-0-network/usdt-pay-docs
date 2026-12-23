@@ -69,7 +69,7 @@ sequenceDiagram
     ACQ->>T0: §3 GetPaymentQuote (localCurrency, localAmount)
     T0-->>ACQ: quoteId, fxRate, settlementAmount, expiresAt
     ACQ->>T0: §4 CreatePaymentIntent (idempotencyKey, amount.local, quoteId)
-    T0-->>ACQ: paymentIntentId, depositOptions[], expiresAt, fiat{quoteId, fxRate, local}
+    T0-->>ACQ: paymentIntentId, depositOptions[], expiresAt, fiat{quoteId, fxRate, local, netLocal}
     Note over ACQ: render each paymentUri as the QR, unchanged
     Note over T0: customer pays USDT on-chain, outside your view
     T0->>ACQ: §7 PaymentAuthorized (fiatSettlement, settlementAmount)
@@ -81,6 +81,8 @@ sequenceDiagram
     ACQ->>T0: §12 SettlementReceived (lpId, bankTransferRef)
     T0-->>ACQ: Accepted
 ```
+
+`fiat.local` is the amount of the sale. `fiat.netLocal` is the amount you receive for it after [the fees](/docs/payments/fiat-settlement/#fees).
 
 In fiat mode there is no `§13`. Your `§12` is the terminal event. `§11` names the LP (`lpId`) and the `bankTransferRef` to expect on your statement.
 
@@ -104,7 +106,7 @@ t-0 declines the quote request if no LP is assigned to you, if the LP has no sta
 
 ### `§4 CreatePaymentIntent`
 
-t-0 rejects the call outright if your onboarding configuration does not match the request (fiat fields on a USDt-mode Acquirer, or no Issuer or LP configured). Fix your request or check your configuration.
+t-0 rejects the call outright if your onboarding configuration does not match the request (fiat fields on a USDt-mode Acquirer, or no Issuer or LP configured). Fix your request or check your configuration. In fiat mode t-0 also rejects an amount too small to cover the fees.
 
 Business declines fall into two groups:
 
