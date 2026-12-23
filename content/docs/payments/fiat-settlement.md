@@ -47,7 +47,7 @@ Messages travel only between adjacent parties: POS to Acquirer, Acquirer to t-0,
 
 ## 3. End-to-end flow
 
-The diagram traces one fiat sale from quote to settlement, in the normal order. The numbers are the contract's message identifiers. A worked example runs alongside the prose: an 80,000 COP sale priced from a standing quote at 4,000 COP per USDT.
+The diagram traces one fiat sale from quote to settlement, in the normal order. The numbers are the contract's message identifiers. A worked example runs alongside the prose: an 80,000 COP sale priced from a standing quote at 4,000 COP per USDT, without fees. Section 4 explains [the fees](#fees).
 
 ```mermaid
 sequenceDiagram
@@ -66,7 +66,7 @@ sequenceDiagram
     ACQ->>T0: 3 GetPaymentQuote (localCurrency, localAmount)
     T0-->>ACQ: quoteId, settlementAmount, fxRate, expiresAt
     ACQ->>T0: 4 CreatePaymentIntent (paymentRef, idempotencyKey, quoteId, local)
-    T0->>ISS: 5 CreatePaymentInstructions (amountUsdt, expiresAt)
+    T0->>ISS: 5 CreatePaymentInstructions (amountUsdt, expiresAt, fiatSplit)
     ISS-->>T0: depositOptions, expiresAt
     T0-->>ACQ: paymentIntentId, depositOptions, expiresAt
     POS->>C: display the QR (paymentUri unchanged)
@@ -100,7 +100,7 @@ The LP publishes standing FX quotes into t-0's book on its own initiative, each 
 
 **`4 CreatePaymentIntent`.** The Acquirer opens the payment intent, passing its own `paymentRef`, an `idempotencyKey` (the retry identity for this call, unique per Acquirer), and its `amount`, denominated in fiat (`local`: a `LocalAmount` with currency and value) or in USDt (`settlement`). The `quoteId` is optional: if omitted, t-0 resolves the freshest standing quote for the payment's currency. The worked example uses `local` denomination. t-0 reads the currency and rate from the quote and derives the USDT the customer will pay as `settlementAmount = round(localAmount / fxRate)`, to two decimal places, half-up. When the Acquirer supplies a USDt `settlement` figure, the quote's rate still fixes the conversion and the response's `fiat` block carries the derived `quoteId`, `fxRate`, and `local` amount. Accepting the intent locks that rate for this intent; a later change to the quote does not affect it. t-0 declines the intent if the quote no longer stands, or if the quote's remaining validity is too short to guarantee the rate can be locked with the LP at authorization. For the worked example, `settlementAmount = round(80,000 / 4,000) = 20.00 USDT`.
 
-**`5 CreatePaymentInstructions`.** Inline, t-0 asks the Issuer to prepare the payment, passing the `amountUsdt` and an absolute expiry (a 60 to 120 second window on t-0's clock). The Issuer reserves a one-time deposit address per supported chain, builds the chain-native payment URI for each, and returns the `depositOptions` (one per chain, each with the deposit address, the `paymentUri`, and the USDt `tokenContract`) together with the expiry. A one-time address per intent means every incoming transfer maps to exactly one sale. t-0 returns the `paymentIntentId`, the `depositOptions`, and the expiry to the Acquirer; the POS renders the Issuer's `paymentUri` without modification.
+**`5 CreatePaymentInstructions`.** Inline, t-0 asks the Issuer to prepare the payment, passing the `amountUsdt` and an absolute expiry (a 60 to 120 second window on t-0's clock). t-0 also passes `fiatSplit`, the division of `amountUsdt` into the LP amount, the t-0 fee and the Issuer fee. The Issuer reserves a one-time deposit address per supported chain, builds the chain-native payment URI for each, and returns the `depositOptions` (one per chain, each with the deposit address, the `paymentUri`, and the USDt `tokenContract`) together with the expiry. A one-time address per intent means every incoming transfer maps to exactly one sale. t-0 returns the `paymentIntentId`, the `depositOptions`, and the expiry to the Acquirer; the POS renders the Issuer's `paymentUri` without modification.
 
 ### The customer pays (`6`, `7`, `8`)
 
@@ -112,9 +112,9 @@ The LP publishes standing FX quotes into t-0's book on its own initiative, each 
 
 ### Settlement, in the normal order (`9`, then `10` to `12`)
 
-**`9 SettlementSent` (Issuer to LP).** On its settlement batch, within about 15 minutes of authorization, the Issuer sends USDT on-chain to the LP's registered wallet and reports it through `9 SettlementSent`. t-0 verifies the transfer on-chain against the registered wallet and amount. This leg settles the Issuer's USDT obligation to the LP for the executions it covers. It is tracked separately from the intent and never changes the intent's state. A single `9` may cover executions for several Acquirers that LP serves. In the worked example the Issuer sends 20.00 USDT.
+**`9 SettlementSent` (Issuer to LP).** On its settlement batch, within about 15 minutes of authorization, the Issuer sends the LP amounts of the sales on-chain to the LP's registered wallet, withholds the fees, and reports the transfer through `9 SettlementSent`. t-0 verifies the transfer on-chain against the registered wallet and amount. This leg settles the Issuer's USDT obligation to the LP for the executions it covers. It is tracked separately from the intent and never changes the intent's state. A single `9` may cover executions for several Acquirers that LP serves. In the worked example the Issuer sends 20.00 USDT.
 
-**`10`, `11`, `12` (LP to Acquirer).** Bound by the execution, the LP delivers the local fiat to the Acquirer over bank rails and reports it through `10 FiatSettlementSent`, naming its `bankTransferRef` and the executions it covers. t-0 validates the report against the executions it created at `8` (a single Acquirer, matching currency, an amount equal to the sum of the covered executions' local amounts, and the Acquirer's registered bank destination), mints a `fiatSettlementId`, and pre-notifies the Acquirer through `11 SettlementInitiated`, naming the LP, the bank transfer reference to expect, and the list of payment intents the transfer clears — one in this worked example, several when the LP batches multiple authorized sales into a single transfer — which the Acquirer maps to its own `paymentRef`s to split the one bank credit back into individual sales. Because a bank transfer cannot be verified on-chain, the intent reaches its settled state only when the Acquirer confirms the funds landed, through `12 SettlementReceived` with the matching amount. The Acquirer's `12` is the terminal event of the fiat path; there is no `13 SettlementCompleted` in the fiat path (that message belongs to the USDT path). For the worked example the LP delivers 80,000 COP and the Acquirer confirms 80,000 COP.
+**`10`, `11`, `12` (LP to Acquirer).** Bound by the execution, the LP delivers the local fiat to the Acquirer over bank rails and reports it through `10 FiatSettlementSent`, naming its `bankTransferRef` and the executions it covers. t-0 validates the report against the executions it created at `8` (a single Acquirer, matching currency, an amount equal to the sum of the covered executions' net local amounts, and the Acquirer's registered bank destination), mints a `fiatSettlementId`, and pre-notifies the Acquirer through `11 SettlementInitiated`, naming the LP, the bank transfer reference to expect, and the list of payment intents the transfer clears — one in this worked example, several when the LP batches multiple authorized sales into a single transfer — which the Acquirer maps to its own `paymentRef`s to split the one bank credit back into individual sales. Because a bank transfer cannot be verified on-chain, the intent reaches its settled state only when the Acquirer confirms the funds landed, through `12 SettlementReceived` with the matching amount. The Acquirer's `12` is the terminal event of the fiat path; there is no `13 SettlementCompleted` in the fiat path (that message belongs to the USDT path). For the worked example the LP delivers 80,000 COP and the Acquirer confirms 80,000 COP.
 
 **Ordering.** The two legs are independent. In the normal order, as above, the Issuer's USDT reaches the LP (`9`) before the LP pays the Acquirer (`10` to `12`). Because the intent's settlement depends only on the Acquirer's confirmation (`12`) and not on the Issuer's USDT (`9`), the LP may also pay the Acquirer before the Issuer's USDT arrives. That fronting case is the exception, and the same rule (settle on `12`, independent of `9`) resolves it without special handling.
 
@@ -145,13 +145,31 @@ The Issuer's USDT settlement to the LP (`9`) is not one of these states and neve
 
 ## 4. Money and liability model
 
-**Denomination.** The Acquirer opens the intent with an `amount` that is either `local` (a fiat figure plus currency) or `settlement` (a USDt figure). In the common case the merchant prices the sale in its own currency and the Acquirer passes the fiat `local`. When the Acquirer supplies a USDt `settlement` figure, t-0 derives the local amount from it at the locked rate and returns both in the response's `fiat` block. The quote's locked FX rate is the only conversion in play: t-0 applies it to derive the exact USDT the customer pays (`settlementAmount = round(localAmount / fxRate)`, two decimals, half-up), and the same rate fixes the USDT the Issuer later settles to the LP. The LP's obligation to the Acquirer is the local amount itself (the bill), not a rate-derived figure.
+**Denomination.** The Acquirer opens the intent with an `amount` that is either `local` (a fiat figure plus currency) or `settlement` (a USDt figure). In the common case the merchant prices the sale in its own currency and the Acquirer passes the fiat `local`. When the Acquirer supplies a USDt `settlement` figure, t-0 derives the local amount from it at the locked rate and returns both in the response's `fiat` block. The quote's locked FX rate is the only conversion in play: t-0 applies it to derive the exact USDT the customer pays (`settlementAmount = round(localAmount / fxRate)`, two decimals, half-up), and the net local amount the LP owes the Acquirer.
+
+### Fees
+
+The Issuer withholds the fees. It sends the LP the USDT without them, and the LP pays the Acquirer the local currency for that USDT. t-0 computes every amount at `4`, and the intent keeps them. The Issuer can compute the USDT amounts too and compare.
+
+| Amount | Formula |
+|---|---|
+| Total fee | max(round(`settlementAmount` × total fee rate), total fee minimum) |
+| Issuer fee: the part of the total fee the Issuer keeps | max(round(`settlementAmount` × Issuer fee rate), Issuer fee minimum) |
+| t-0 fee: the part the Issuer owes t-0 | total fee − Issuer fee |
+| LP amount: the USDT the Issuer sends the LP | `settlementAmount` − total fee |
+| Net local amount: what the LP pays the Acquirer | round(LP amount × `fxRate` × (1 − LP fee rate)) |
+
+t-0 rounds USDT half-up to two decimals and the net local amount half-up to the currency's minor units. When no fee applies, the net local amount equals the sale's local amount.
+
+The customer pays the local amount converted at the locked rate, and t-0 adds no fee to it. The LP fee is a charge outside the LP's rate; the customer pays any charge the LP puts inside the rate. The Issuer pays the t-0 fee to t-0 outside this protocol.
+
+### Money movements and liability
 
 **Money movements.** Three transfers occur, in order:
 
 1. The customer pays USDT once, on-chain, to the deposit address. This transfer is final and cannot be reversed.
-2. The Issuer settles USDT to the LP's wallet (`9`), verified on-chain by t-0.
-3. The LP delivers local fiat to the Acquirer over bank rails (`10` to `12`). The Acquirer's onward payout to the merchant is outside this specification.
+2. The Issuer settles the LP amount in USDT to the LP's wallet (`9`), verified on-chain by t-0.
+3. The LP delivers the net local amount to the Acquirer over bank rails (`10` to `12`). The Acquirer's onward payout to the merchant is outside this specification.
 
 **Liability.** For an authorized sale the responsibilities are fixed and asymmetric:
 

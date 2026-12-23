@@ -52,7 +52,7 @@ sequenceDiagram
     participant BC as Chain
     participant BANK as Bank
 
-    T0->>LP: §8 ExecuteQuote (executionId, acquirerId, localAmount)
+    T0->>LP: §8 ExecuteQuote (executionId, acquirerId, amountUsdt, localAmount)
     LP-->>T0: Accepted (obligation at locked fxRate)
     Note over LP,BANK: the two legs below run in either order
     BC--)LP: Issuer's USDT lands in your wallet
@@ -89,7 +89,7 @@ t-0 records what you answer. `Accepted` records the obligation at the locked rat
 
 t-0 validates in order. A rejection does not consume the `bankTransferRef`.
 
-t-0 rejects if any execution id is unknown, belongs to another LP, or was rejected (remove it and resubmit). It rejects if a listed execution has no durable result yet (retry the same request). It rejects if the execution set spans more than one Acquirer (split into one report per Acquirer). It rejects if the currency or amount does not match the locked values (fix and resubmit). At insert time, it rejects if an execution is covered by another accepted settlement (remove it) or if the same `bankTransferRef` was accepted with different content (use a fresh ref for the new transfer).
+t-0 rejects if any execution id is unknown, belongs to another LP, or was rejected (remove it and resubmit). It rejects if a listed execution has no durable result yet (retry the same request). It rejects if the execution set spans more than one Acquirer (split into one report per Acquirer). It rejects if the currency or amount does not match the `§8` values: the amount is the sum of `localAmount`, which is the net local amount after [the fees](/docs/payments/fiat-settlement/#fees) (fix and resubmit). At insert time, it rejects if an execution is covered by another accepted settlement (remove it) or if the same `bankTransferRef` was accepted with different content (use a fresh ref for the new transfer).
 
 ## What you must guarantee (t-0 does not check it)
 

@@ -33,7 +33,7 @@ sequenceDiagram
     participant ISS as You (Issuer)
     participant T0 as t-0
     participant BC as Chain
-    T0->>ISS: §5 CreatePaymentInstructions (paymentIntentId, amountUsdt, expiresAt)
+    T0->>ISS: §5 CreatePaymentInstructions (paymentIntentId, amountUsdt, expiresAt, fiatSplit in fiat mode)
     ISS-->>T0: depositOptions, expiresAt
     BC--)ISS: USDT deposit observed by your watcher
     Note over ISS: screening runs. Report only when complete
@@ -83,7 +83,7 @@ t-0 checks `§9` in three stages.
 
 **Replay.** If you resubmit a `settlementRef` that t-0 accepted before, identical content is accepted again. Different content is rejected; do not reuse that ref, send a corrected report under a fresh one.
 
-**Validation of a new report.** t-0 checks in order: every intent id must be known, yours, and in an authorized or settled state; the destination must be one counterparty, one mode, and the counterparty's registered wallet; the sum of the intents' `settlementAmount` must equal your reported total. Fix your intent set, verify your `acquirerId`-to-wallet mapping, or report the exact aggregate.
+**Validation of a new report.** t-0 checks in order: every intent id must be known, yours, and in an authorized or settled state; the destination must be one counterparty, one mode, and the counterparty's registered wallet; your reported total must equal the sum of the intents' `fiatSplit.lpAmountUsdt` in fiat mode, or of their `settlementAmount` in USDt mode. In fiat mode you withhold the t-0 fee and your own fee ([Fees](/docs/payments/fiat-settlement/#fees)). Fix your intent set, verify your `acquirerId`-to-wallet mapping, or report the exact aggregate.
 
 **Insert-time conflicts.** t-0 rejects if the same on-chain transaction hash sits under another ref (use a fresh `settlementRef`) or if an intent is covered by a settlement another ref accepted (remove the covered intent).
 
